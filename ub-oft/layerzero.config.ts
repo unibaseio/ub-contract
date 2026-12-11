@@ -6,19 +6,26 @@ import { OAppEnforcedOption } from '@layerzerolabs/toolbox-hardhat'
 import type { OmniPointHardhat } from '@layerzerolabs/toolbox-hardhat'
 
 /**
- *  WARNING: ONLY 1 OFTAdapter should exist for a given global mesh.
- *  The token address for the adapter should be defined in hardhat.config. This will be used in deployment.
+ * READ THIS BEFORE RUNNING `lz:oapp:wire` WITH THIS FILE.
  *
- *  for example:
+ * The live UB mesh was not configured from this repository. `deployments/` holds
+ * test and mock contracts only (see `deployments/README.md`), so hardhat-deploy
+ * resolves `UBOFTAdapter` and `UBOFT` to those test addresses, not to the
+ * production ones. Wiring from here would configure the wrong contracts.
  *
- *       'optimism-testnet': {
- *           eid: EndpointId.OPTSEP_V2_TESTNET,
- *           url: process.env.RPC_URL_OP_SEPOLIA || 'https://optimism-sepolia.gateway.tenderly.co',
- *           accounts,
- *         oftAdapter: {
- *             tokenAddress: '0x0', // Set the token address for the OFT adapter
- *         },
- *     },
+ * The values below mirror the production configuration, read from the live
+ * contracts on 2026-12-11 through
+ * `EndpointV2.getConfig(oapp, lib, eid, 2)` at
+ * 0x1a44076050125825900e736c501f859c50fE728c. They are here so this file stops
+ * describing a mesh that does not exist. This is a record, not a deploy script.
+ *
+ * Production contracts (verified on-chain 2026-11-16, see `deployments/README.md`):
+ *   Ethereum    UBOFTAdapter  0xaFc34e2eD3037D5d52209Ed27A93d6df46C07C35
+ *   BNB Chain   UBOFT         0x40b8129B786D766267A7a118cF8C07E31CDB6Fde
+ *   Base        UBOFT         0x51d9eEF6d49E2782f99D43F659d4f0cB493C28CC
+ *
+ * Only Ethereum uses an Adapter (lock and release against the canonical ledger).
+ * BNB Chain and Base run the OFT itself (mint and burn).
  */
 const ethContract: OmniPointHardhat = {
     eid: EndpointId.ETHEREUM_V2_MAINNET,
@@ -28,13 +35,14 @@ const bscContract: OmniPointHardhat = {
     eid: EndpointId.BSC_V2_MAINNET,
     contractName: 'UBOFT',
 }
+const baseContract: OmniPointHardhat = {
+    eid: EndpointId.BASE_V2_MAINNET,
+    contractName: 'UBOFT',
+}
 
-// To connect all the above chains to each other, we need the following pathways:
-// Optimism <-> Arbitrum
-
-// For this example's simplicity, we will use the same enforced options values for sending to all chains
-// For production, you should ensure `gas` is set to the correct value through profiling the gas usage of calling OFT._lzReceive(...) on the destination chain
-// To learn more, read https://docs.layerzero.network/v2/concepts/applications/oapp-standard#execution-options-and-enforced-settings
+// Enforced executor options. The live value is the same on every lane for
+// msgType 1: 0x00030100110100000000000000000000000000013880
+// = TYPE_3 / executor / LZ_RECEIVE / gas 0x13880 (80000) / value 0.
 const EVM_ENFORCED_OPTIONS: OAppEnforcedOption[] = [
     {
         msgType: 1,
@@ -44,15 +52,40 @@ const EVM_ENFORCED_OPTIONS: OAppEnforcedOption[] = [
     },
 ]
 
-// With the config generator, pathways declared are automatically bidirectional
-// i.e. if you declare A,B there's no need to declare B,A
+// Every lane requires BOTH DVNs and has no optional DVNs and no threshold, so it
+// is effectively 2-of-2. Verified on all six lanes on 2026-12-11:
+//   LayerZero Labs  0x589dEDbD..236b (Ethereum), 0xfd6865c8..15f0 (BNB Chain),
+//                   0x9e059a54..ac25 (Base)
+//   Google          0xd56e4eAb..c7cc (the same address on all three chains)
+//
+// An earlier version of this file declared ONE required DVN and ONE block
+// confirmation. The live mesh is stricter than that on both counts. Do not
+// narrow it back: re-wiring from the old values would drop Google from the
+// security stack.
+//
+// Confirmations are counted on the source chain, which is why the two numbers in
+// a pathway differ wherever Base is one end.
 const pathways: TwoWayConfig[] = [
     [
-        ethContract, // Chain A contract
-        bscContract, // Chain B contract
-        [['LayerZero Labs'], []], // [ requiredDVN[], [ optionalDVN[], threshold ] ]
-        [1, 1], // [A to B confirmations, B to A confirmations]
-        [EVM_ENFORCED_OPTIONS, EVM_ENFORCED_OPTIONS], // Chain B enforcedOptions, Chain A enforcedOptions
+        ethContract, // Chain A
+        bscContract, // Chain B
+        [['LayerZero Labs', 'Google'], []], // [ requiredDVN[], [ optionalDVN[], threshold ] ]
+        [15, 15], // [Ethereum -> BNB Chain, BNB Chain -> Ethereum]
+        [EVM_ENFORCED_OPTIONS, EVM_ENFORCED_OPTIONS], // [Chain B enforcedOptions, Chain A enforcedOptions]
+    ],
+    [
+        ethContract,
+        baseContract,
+        [['LayerZero Labs', 'Google'], []],
+        [15, 10], // [Ethereum -> Base, Base -> Ethereum]
+        [EVM_ENFORCED_OPTIONS, EVM_ENFORCED_OPTIONS],
+    ],
+    [
+        bscContract,
+        baseContract,
+        [['LayerZero Labs', 'Google'], []],
+        [15, 10], // [BNB Chain -> Base, Base -> BNB Chain]
+        [EVM_ENFORCED_OPTIONS, EVM_ENFORCED_OPTIONS],
     ],
 ]
 
@@ -60,7 +93,7 @@ export default async function () {
     // Generate the connections config based on the pathways
     const connections = await generateConnectionsConfig(pathways)
     return {
-        contracts: [{ contract: ethContract }, { contract: bscContract }],
+        contracts: [{ contract: ethContract }, { contract: bscContract }, { contract: baseContract }],
         connections,
     }
 }
