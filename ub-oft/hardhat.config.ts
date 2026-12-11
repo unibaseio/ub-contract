@@ -91,11 +91,11 @@ const config: HardhatUserConfig = {
             url: process.env.RPC_URL_BSC_MAINNET || 'https://bsc-rpc.publicnode.com',
             accounts,
         },
-        // 'base-mainnet': {
-        //     eid: EndpointId.BASE_V2_MAINNET,
-        //     url: process.env.RPC_URL_BASE_MAINNET || 'https://base-rpc.publicnode.com',
-        //     accounts,
-        // },
+        'base-mainnet': {
+            eid: EndpointId.BASE_V2_MAINNET,
+            url: process.env.RPC_URL_BASE_MAINNET || 'https://base-rpc.publicnode.com',
+            accounts,
+        },
         hardhat: {
             // Need this for testing because TestHelperOz5.sol is exceeding the compiled contract size limit
             allowUnlimitedContractSize: true,
